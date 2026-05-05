@@ -14,13 +14,14 @@ def lerp(x1: float, x2: float, rate: float):
     return x1 * (1.0 - rate) + x2 * rate
 
 
-class SupermartingaleCertificate():
-    def __init__(self,
-                 sde: ControlledSDE,
-                 specification: Specification,
-                 net: CertificateModule,
-                 device: torch.device
-                 ):
+class SupermartingaleCertificate:
+    def __init__(
+        self,
+        sde: ControlledSDE,
+        specification: Specification,
+        net: CertificateModule,
+        device: torch.device,
+    ):
         super().__init__()
         # Initialize the parameters
         self.sde = sde
@@ -31,42 +32,32 @@ class SupermartingaleCertificate():
 
         # Create the additional modules for the derivative and generator
         # evaluation
-        self.certificate_with_derivatives = CertificateModuleWithDerivatives(
-            self.net
-        )
-        self.generator = GeneratorModule(
-            self.certificate_with_derivatives,
-            self.sde
-        )
+        self.certificate_with_derivatives = CertificateModuleWithDerivatives(self.net)
+        self.generator = GeneratorModule(self.certificate_with_derivatives, self.sde)
 
         # Create the verification modules
         dummy_x = torch.empty(
-            (1, self.n_dimensions),
-            dtype=torch.float32,
-            device=self.device
+            (1, self.n_dimensions), dtype=torch.float32, device=self.device
         )  # this is required for initialization
         self.level_verifier = BoundedModule(
-            self.net,
-            (dummy_x,),
-            device=self.device
+            self.net, (dummy_x,), device=self.device
         )  # this module give bounds on the certificate values
         self.decrease_verifier = BoundedModule(
-            self.generator,
-            (dummy_x,),
-            device=self.device
+            self.generator, (dummy_x,), device=self.device
         )  # and this one on the infinitesimal generator values
 
-    def train(self,
-              n_epochs: int = 1_000_000,
-              batch_size: int = 256,
-              lr: float = 1e-3,
-              zeta: float = 1.0,
-              verify_every_n: int = 1000,
-              verification_slack: float = 2.0,
-              regularizer_lambda: float = 1e-3,
-              verifier_mesh_size: int = 400,
-              max_depth: int = 4
-              ):
+    def train(
+        self,
+        n_epochs: int = 1_000_000,
+        batch_size: int = 256,
+        lr: float = 1e-3,
+        zeta: float = 1.0,
+        verify_every_n: int = 1000,
+        verification_slack: float = 2.0,
+        regularizer_lambda: float = 1e-3,
+        verifier_mesh_size: int = 400,
+        max_depth: int = 4,
+    ):
         # extract the specification information and other useful data
         global_set = self.specification.interest_set
         initial_set = self.specification.initial_set
@@ -78,7 +69,7 @@ class SupermartingaleCertificate():
         n_dim = self.n_dimensions
 
         # initialize the certificate training
-        certificate = self.net   # this is V(t, x) in the paper
+        certificate = self.net  # this is V(t, x) in the paper
         certificate.train(True)  # make sure it's in training mode
         optimizer = torch.optim.Adam(self.net.parameters(), lr=lr)
 
@@ -90,25 +81,30 @@ class SupermartingaleCertificate():
 
         # create the cells (step 2 in the paper)
         cells = torch.meshgrid(
-            torch.linspace(global_set.low[0, 0],
-                           global_set.high[0, 0], verifier_mesh_size + 1),
-            torch.linspace(global_set.low[0, 1],
-                           global_set.high[0, 1], verifier_mesh_size + 1),
-            indexing='xy'
+            torch.linspace(
+                global_set.low[0, 0], global_set.high[0, 0], verifier_mesh_size + 1
+            ),
+            torch.linspace(
+                global_set.low[0, 1], global_set.high[0, 1], verifier_mesh_size + 1
+            ),
+            indexing="xy",
         )
         x_L = torch.cat(
-            (torch.reshape(cells[0][:-1, :-1], (-1,)).unsqueeze(1),
-             torch.reshape(cells[1][:-1, :-1], (-1,)).unsqueeze(1)),
-            dim=1
+            (
+                torch.reshape(cells[0][:-1, :-1], (-1,)).unsqueeze(1),
+                torch.reshape(cells[1][:-1, :-1], (-1,)).unsqueeze(1),
+            ),
+            dim=1,
         )  # lower cell bounds
         x_U = torch.cat(
-            (torch.reshape(cells[0][1:, 1:], (-1,)).unsqueeze(1),
-             torch.reshape(cells[1][1:, 1:], (-1,)).unsqueeze(1)),
-            dim=1
+            (
+                torch.reshape(cells[0][1:, 1:], (-1,)).unsqueeze(1),
+                torch.reshape(cells[1][1:, 1:], (-1,)).unsqueeze(1),
+            ),
+            dim=1,
         )  # upper cell bounds
         cells = BoundedTensor(
-            0.5 * (x_L + x_U),
-            PerturbationLpNorm(x_L=x_L, x_U=x_U)
+            0.5 * (x_L + x_U), PerturbationLpNorm(x_L=x_L, x_U=x_U)
         )  # create cells as bounded tensors for auto_LiRPA
         cell_magnitudes = 0.5 * global_set.magnitudes / verifier_mesh_size
 
@@ -145,10 +141,7 @@ class SupermartingaleCertificate():
             regularizer = regularizer_lambda
             for layer in certificate.children():
                 if isinstance(layer, torch.nn.Linear):
-                    regularizer *= torch.linalg.matrix_norm(
-                        layer.weight,
-                        ord=torch.inf
-                    )
+                    regularizer *= torch.linalg.matrix_norm(layer.weight, ord=torch.inf)
 
             # find the total loss - eq. (10) and step 5 of the algorithm
             loss = init_loss + safety_loss + goal_loss + decrease_loss
@@ -169,8 +162,8 @@ class SupermartingaleCertificate():
                 continue
 
             # do the gradient step (step 6 of the algorithm)
-            torch.nn.utils.clip_grad_norm_(certificate.parameters(), 1.0)
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(certificate.parameters(), 1.0)
             optimizer.step()
 
             # verify (step 7 of the algorithm)
@@ -181,17 +174,14 @@ class SupermartingaleCertificate():
                 # with interval bound propagation. This is step 8 of the
                 # algorithm in the paper.
                 cell_lb, cell_ub = self.level_verifier.compute_bounds(
-                    cells,
-                    method="IBP"
+                    cells, method="IBP"
                 )
 
                 # Verification step 2. Reach-avoid probability. This is step
                 # 9 of the algorithm.
 
                 # first, upper bound the certificate value at the initial states
-                init_upper = torch.max(
-                    cell_ub[initial_set.contains(cells), :]
-                ).item()
+                init_upper = torch.max(cell_ub[initial_set.contains(cells), :]).item()
 
                 # next, lower bound the certificate value at the unsafe states
                 unsafe_cells = cell_lb[unsafe_set.contains(cells), :]
@@ -206,7 +196,7 @@ class SupermartingaleCertificate():
                 if unsafe_lower <= 0.0:
                     prob_ra_estimate = 0.0
                 else:
-                    prob_ra_estimate = max(1.0 - init_upper/unsafe_lower, 0.0)
+                    prob_ra_estimate = max(1.0 - init_upper / unsafe_lower, 0.0)
                 print(
                     f"Reach-avoid condition is satisfied with "
                     f"probability at least {prob_ra_estimate: 5.3f}."
@@ -223,15 +213,11 @@ class SupermartingaleCertificate():
                     cell_ub[target_set.contains(cells), :]
                 ).item()
                 beta_s_candidate = torch.max(
-                    cell_lb[target_set.boundary_contains(
-                        cells,
-                        cell_magnitudes
-                    ), :]
+                    cell_lb[target_set.boundary_contains(cells, cell_magnitudes), :]
                 ).item()
 
                 # compute the estimated reach-avoid probability, eq. (17)
-                prob_s_estimate = max(
-                    1.0 - alpha_s_candidate/beta_s_candidate, 0.0)
+                prob_s_estimate = max(1.0 - alpha_s_candidate / beta_s_candidate, 0.0)
                 print(
                     f"Stay condition is satisfied with "
                     f"probability at least {prob_s_estimate: 5.3f}."
@@ -243,8 +229,7 @@ class SupermartingaleCertificate():
 
                 # find the decrease cells (18)
                 mask = torch.logical_and(
-                    cell_lb > alpha_s_candidate,
-                    cell_ub <= beta_ra
+                    cell_lb > alpha_s_candidate, cell_ub <= beta_ra
                 ).squeeze()
                 decrease_cells = cells[mask, :]
 
@@ -253,9 +238,7 @@ class SupermartingaleCertificate():
                     # These are steps 11-18 put into a separate function
                     cell_system = CellVerificationSystem(max_depth)
                     decrease_counterexamples = cell_system.verify(
-                        self.decrease_verifier,
-                        decrease_cells,
-                        cell_magnitudes
+                        self.decrease_verifier, decrease_cells, cell_magnitudes
                     )
                     n_decrease_counterexamples = decrease_counterexamples.shape[0]
                     if n_decrease_counterexamples > 0:
